@@ -35,6 +35,7 @@ All code generation must reference:
 
 - **Public API namespaces** (stable):
   - `pixelroot32::core`
+  - `pixelroot32::core::logging` (see Logging Integration below)
   - `pixelroot32::graphics`
   - `pixelroot32::graphics::ui`
   - `pixelroot32::input`
@@ -185,7 +186,7 @@ Three rules that still belong to this skill, because they are about code you wri
 
 ## Logging Integration
 
-Use unified logging when `PIXELROOT32_DEBUG_MODE` is defined:
+One API for ESP32 (`Serial.print`) and native (`printf` + `fflush`). Header: `include/core/Log.h`. Namespace: `pixelroot32::core::logging`.
 
 ```cpp
 #include <core/Log.h>
@@ -194,6 +195,41 @@ using namespace pixelroot32::core::logging;
 log("Player position: %d, %d", static_cast<int>(x), static_cast<int>(y));
 log(LogLevel::Warning, "Low memory: %d bytes", freeRAM);
 ```
+
+### Two gates, both from one macro
+
+| Gate | Source | When off |
+|------|--------|----------|
+| `PIXELROOT32_DEBUG_MODE` | `-DPIXELROOT32_DEBUG_MODE` in `build_flags`, or `EngineConfig.h` | `log()` resolves to an inline no-op — no formatting, no output, zero cost |
+| `platforms::config::EnableLogging` | derived from that same macro in `EngineConfig.h` | `logInternal` skips formatting and output |
+
+Enable logging with `-DPIXELROOT32_DEBUG_MODE` and nothing else. Never wrap a `log()` call in `#ifdef PIXELROOT32_DEBUG_MODE`: the API already compiles to a no-op in release, so the guard only duplicates logic.
+
+### Levels are labels, not a filter
+
+| Level | Prefix | Use |
+|-------|--------|-----|
+| `LogLevel::Info` | `[INFO] ` | Default when the level is omitted; state and lifecycle |
+| `LogLevel::Profiling` | `[PROFILING] ` | Timing, FPS, transfer cost — the engine's own profiler output uses it |
+| `LogLevel::Warning` | `[WARN] ` | Recoverable degradation, capacity limit reached |
+| `LogLevel::Error` | `[ERROR] ` | Failed init, unrecoverable setup |
+
+There is **no runtime threshold and no compile-time level cutoff**: every level prints whenever logging is enabled. Passing `Warning` suppresses nothing — it only changes the prefix. To silence a message, delete it or gate it yourself.
+
+### Hard limits and costs
+
+- **255 bytes per message, silently.** `logInternal` formats into a fixed `char buffer[256]` with `vsnprintf` and never checks the return value. Longer messages truncate with no warning and no error path — split them.
+- **printf-style only.** No `std::string`, no `std::string_view` argument, no stream operators. Specifiers follow `vsnprintf`.
+- **`%f` is supported.** The framework (`platform-espressif32` 8.0.0 → Arduino core 3.3.12 / ESP-IDF 5.5.5) builds `esp32` and `esp32c3` with `CONFIG_NEWLIB_NANO_FORMAT` off, so full newlib formatting — `%f`, `%.2f`, `%e` — is linked in. Do NOT add `-u _printf_float` to `build_flags`; it is unnecessary here.
+- **Three platform writes per message** (prefix, body, newline): three blocking `Serial.print` calls on ESP32, `printf` + `fflush` per call on native. There is no throttling, rate-limiting or batching API.
+- **Never log from `update()` or `draw()` on a per-frame path.** Serial at 115200 baud costs milliseconds; one per-frame log destroys the frame budget. Log on state changes, on init, and at most once per second for counters — throttled by your own code.
+- `logging::platformPrint(text)` writes raw text with no level prefix and no trailing newline, for output that `log()` would decorate.
+
+### Do not include `platforms/PlatformLog.h`
+
+`include/platforms/PlatformLog.h` is a stale duplicate: it redeclares `levelToString` and `platformPrint` as `inline`, omits `LogLevel::Profiling` from its switch, and has no includers anywhere in the engine. The real definitions live in `src/platforms/PlatformLog.cpp`, so including that header collides with them. Include only `core/Log.h`.
+
+`namespace pr32 = pixelroot32;` appears inside engine `.cpp` files; it is a file-local alias, not public API. Write `pixelroot32::core::logging::log` or declare your own `using` in your own scope.
 
 ## Documentation (Doxygen)
 
@@ -260,3 +296,4 @@ For subsystem API details and composition patterns while documenting, route thro
 - **Language Restrictions:** YOU MUST NOT use C++ exceptions (`try`, `catch`, `throw`). The `-fno-exceptions` flag is strictly enforced.
 - **RTTI:** YOU MUST NOT use RTTI (`dynamic_cast`, `typeid`).
 - **Documentation Rules:** Every generated comment MUST explain the *WHY* (the intent behind the code), not just the *WHAT* (what the code does).
+- **Logging in the loop:** YOU MUST NOT call `log()` from `update()` or `draw()` on a per-frame path — output is blocking on ESP32 and there is no throttling API (see Logging Integration).
