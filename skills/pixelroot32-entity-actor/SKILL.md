@@ -167,15 +167,13 @@ Sensor is not a body type — it is a flag (`setSensor(true)`, `physicsFlags & 0
 
 ### Log
 
-**Header**: `include/core/Log.h`
-**Namespace**: `pixelroot32::core::logging`
+**Header**: `include/core/Log.h` · **Namespace**: `pixelroot32::core::logging`
 
 ```cpp
 logging::log("Player position: %d, %d", (int)pos.x, (int)pos.y);
-logging::log(logging::LogLevel::Error, "Entity not found: %d", entityId);
 ```
 
-Debug builds only (`PIXELROOT32_DEBUG_MODE`) — release builds compile to no-ops. There are no `PIXELROOT32_LOG` macros.
+Debug builds only (`PIXELROOT32_DEBUG_MODE`) — release builds compile to no-ops, and there are no `PIXELROOT32_LOG` macros. Levels (including `Profiling`), the second `EnableLogging` gate, the 255-byte cap and the no-logging-in-the-loop rule live in **`pixelroot32-cpp-code-generation`** (§ Logging Integration).
 
 ## Composition Patterns
 

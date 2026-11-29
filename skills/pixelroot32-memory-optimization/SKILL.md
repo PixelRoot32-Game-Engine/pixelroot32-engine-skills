@@ -215,17 +215,23 @@ public:
 ## Zero-Allocation Game Loop
 
 ```cpp
-// BAD - allocations in update()
+// BAD - allocates AND blocks the frame
 void Player::update(unsigned long dt) {
-    std::string msg = "Position: " + std::to_string(x);  // allocates!
-    log(msg.c_str());
+    std::string msg = "Position: " + std::to_string(posX);  // allocates!
+    log(msg.c_str());                                       // 3 blocking Serial.print calls, every frame
 }
 
-// GOOD - no allocations
+// GOOD - no allocation, no serial traffic in the loop
 void Player::update(unsigned long dt) {
+    posX = posX + velocity;   // plain assignment
+    moved = true;             // set a flag; never format or print here
+}
+
+// Log on the state change, not on the frame
+void Player::onMoveFinished() {
     char buf[32];
-    snprintf(buf, sizeof(buf), "Position: %d", static_cast<int>(x));
-    log(buf);
+    snprintf(buf, sizeof(buf), "Position: %d", static_cast<int>(posX));
+    log(buf);   // printf-style into a stack buffer — the API has no std::string overload
 }
 ```
 
@@ -330,6 +336,7 @@ enabled on an ESP32 budget without first re-measuring free heap. Budget it as
 - Use pooling for high-rotation objects (bullets, particles)
 - Pass `std::string_view` not `std::string` to avoid copies
 - Use `snprintf` with stack buffers for formatting
+- **Never `log()` per frame.** Serial output is blocking — 3 `Serial.print` calls per message on ESP32, `printf` + `fflush` per call on native — and the API has no throttling. It does not allocate, but it does eat the frame budget; see `pixelroot32-cpp-code-generation` (§ Logging Integration).
 
 ## Subsystem-Specific Constraints
 
