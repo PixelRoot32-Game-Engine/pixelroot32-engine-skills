@@ -92,6 +92,64 @@ Always order class members as:
 - User code includes headers ONLY from `include/`
 - Headers in `src/` implement against `include/` — `include/` never reaches into `src/`
 
+## Splitting files and behavior-preserving refactors
+
+When a file or class grows too large to maintain, split it without changing
+behavior, RAM or the frame budget:
+
+- **Split by responsibility into translation units, not into new classes.**
+  One class keeps its declaration in one header and can spread its method
+  definitions over several `.cpp` files in the same namespace. Keep class
+  layout, member count and `sizeof` unchanged; do not add virtual dispatch,
+  pimpl or wrapper objects to a game class just to split a file.
+- **Shared lookup tables live in one `.cpp` behind a non-inline accessor.**
+  A `static` table or an `inline` header accessor can be duplicated in every
+  translation unit, or dropped when nothing in its own unit references it
+  (link error). Put the table in one `.cpp` (anonymous namespace) and expose
+  it through a non-inline function with external linkage declared in the header.
+- **Group repeated constants in a small named-namespace header** (palette,
+  tile geometry, level tables) instead of redefining them per file; use named
+  constants such as `TILE_SIZE` instead of literals like `16`.
+- **Resolve names once, then compare ids.** Command-line or scenario names
+  used per frame are parsed once into an `enum class` id; hot paths switch on
+  the id and never compare `std::string`.
+- **Prefer data tables to long `if/else` chains** for static mappings
+  (scenario name + default frames, level visuals, music cues). Keep stateful
+  or one-off cases in a short `switch` beside the table.
+- **Confine qualification churn to the `.cpp`.** Headers keep fully-qualified
+  names; `.cpp` files shorten with file-local `using` declarations.
+- **Keep tool-only indirection out of gameplay.** Function pointers or
+  table-driven hooks are fine for host tools; gameplay hot paths use direct
+  calls and `constexpr` data.
+- **Carry the comments that explain staging and tuning.** When moving blocks
+  into tables or functions, keep each comment with its row or branch; they
+  record why a value exists.
+- **Verify by output, not by compile alone.** Capture tool output (bench
+  scenarios, CSV, captures) before the move and diff it after; build every
+  target that includes the changed files (native, bench, ESP32 envs). A move
+  that changes `entities`, `final`, `sizeof` RAM totals or frame timing is a
+  behavior change.
+
+## Tool-only and debug code
+
+Host tools, benchmarks and debug hooks must cost nothing on ESP32:
+
+- **Gate the whole tool with the macro that selects it** (`PLATFORM_BENCH` in a
+  game project, `PIXELROOT32_DEBUG_MODE` for engine logging/overlay). Put the
+  guard in every `.cpp` the tool owns, not only in the entry header: PlatformIO
+  compiles all `src/**/*.cpp` in every environment.
+- **Keep tool entry points beside the other platform entries**
+  (`src/platforms/<tool>.h` in a game project, `src/platforms/<tool>/` for its
+  helpers); `main.cpp` only selects between platform entry headers.
+- **Expose deterministic driver state through narrow scene hooks**
+  (`worldState()`, `setInputOverride()`, inline `debug*()` setters) and keep
+  the driver logic outside the game class.
+- **Share host-side parsing helpers** (for example level-id parsing) in one
+  small header under `platforms/` instead of copying the argument chain into
+  every entry point.
+- Tool code may use `std::vector`, `std::string` and `FILE*`; that exception
+  never extends to engine or game runtime code.
+
 ## Code Generation Examples
 
 ### Entity Definition
